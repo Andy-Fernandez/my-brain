@@ -10,8 +10,8 @@ export default defineConfig({
       includeManifestIcons: false,
       manifest: {
         id: '/',
-        name: 'Mi día · Autoconocimiento',
-        short_name: 'Mi día',
+        name: 'my-brain · Mi día',
+        short_name: 'my-brain',
         lang: 'es',
         description: 'App personal de autoconocimiento.',
         start_url: '/',
@@ -25,7 +25,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{html,js,css,png,svg,woff2}'],
+        globPatterns: ['**/*.{html,js,css,png,jpg,svg,woff2}'],
       },
     }),
   ],

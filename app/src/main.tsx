@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import { createClient } from '@supabase/supabase-js'
-import App from './App'
+import '@fontsource-variable/plus-jakarta-sans'
 import CloudApp from './CloudApp'
 import './styles.css'
 
@@ -35,8 +35,10 @@ if (endpoint && validEndpoint(endpoint) && publishableKey?.startsWith('sb_publis
   })
   app.render(<StrictMode><CloudApp client={client} /></StrictMode>)
 } else if (import.meta.env.DEV && !endpoint && !publishableKey) {
-  void import('./localData').then(({ localIdeasStore }) => {
-    app.render(<StrictMode><App store={localIdeasStore} /></StrictMode>)
+  void import('./LocalApp').then(({ default: LocalApp }) => {
+    app.render(<StrictMode><LocalApp /></StrictMode>)
+  }).catch(() => {
+    app.render(<main><p role="alert">No se pudo abrir la demo local.</p><button className="button" onClick={() => location.reload()}>Reintentar</button></main>)
   })
 } else {
   app.render(

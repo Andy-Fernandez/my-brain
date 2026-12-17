@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import App from './App'
+import { Brand } from './Brand'
+import { ArrowRight, Check, Copy, Mail, ShieldCheck } from 'lucide-react'
+import { createCloudGoalsStore } from './goals/storage'
 import { createCloudIdeasStore } from './cloudData'
 import { generateRecoveryKey, importRecoveryKey, openJson, sealJson } from './encryption'
 import './cloud.css'
@@ -35,14 +38,18 @@ function Gate({ title, children }: { title: string; children: ReactNode }) {
 
   return (
     <main className="cloud-gate">
-      <h1 ref={heading} tabIndex={-1}>{title}</h1>
-      {children}
+      <div className="access-panel">
+        <Brand />
+        <h1 ref={heading} tabIndex={-1}>{title}</h1>
+        {children}
+      </div>
     </main>
   )
 }
 
-function Login({ client }: { client: SupabaseClient }) {
-  const [email, setEmail] = useState('')
+export function Login({ client, onDemo }: { client: SupabaseClient; onDemo?: never } | { client?: never; onDemo: () => void }) {
+  const [email, setEmail] = useState(client ? '' : 'demo@my-brain.test')
+  const [demoCode, setDemoCode] = useState('')
   const [destination, setDestination] = useState('')
   const [code, setCode] = useState('')
   const [pending, setPending] = useState(false)
@@ -54,7 +61,15 @@ function Login({ client }: { client: SupabaseClient }) {
     setPending(true)
     setError('')
     try {
-      if (destination) {
+      if (!client) {
+        if (destination) {
+          if (code.trim() !== demoCode) throw new Error()
+          onDemo()
+        } else {
+          setDemoCode(String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000))
+          setDestination(email)
+        }
+      } else if (destination) {
         const { error } = await client.auth.verifyOtp({ email: destination, token: code.trim(), type: 'email' })
         if (error) throw error
       } else {
@@ -77,22 +92,25 @@ function Login({ client }: { client: SupabaseClient }) {
       <form className="cloud-form" onSubmit={submit}>
         {destination ? (
           <>
-            <p>Escribe el código que enviamos a <strong>{destination}</strong>.</p>
+            {client ? <p>Escribe el código que enviamos a <strong>{destination}</strong>.</p> :
+              <div className="demo-code"><span>Código de prueba <strong>{demoCode}</strong></span>
+                <button className="text-button" type="button" onClick={() => setCode(demoCode)}>Usar código</button>
+              </div>}
             <label htmlFor="access-code">Código de acceso</label>
             <input id="access-code" value={code} onChange={(event) => setCode(event.target.value)}
-              inputMode="numeric" autoComplete="one-time-code" readOnly={pending} required />
+              inputMode="numeric" autoComplete="one-time-code" autoFocus pattern="[0-9]+" readOnly={pending} required />
           </>
         ) : (
           <>
-            <p>Recibe un código en el correo de tu cuenta.</p>
+            <p>{client ? 'Recibe un código en el correo de tu cuenta.' : 'Prueba Mi día y tus objetivos con una cuenta de ejemplo.'}</p>
             <label htmlFor="account-email">Correo electrónico</label>
-            <input id="account-email" type="email" autoComplete="email" autoCapitalize="none"
-              value={email} onChange={(event) => setEmail(event.target.value)} readOnly={pending} required />
+            <div className="email-field"><Mail size={20} /><input id="account-email" type="email" autoComplete="email" autoCapitalize="none"
+              value={email} onChange={(event) => setEmail(event.target.value)} readOnly={pending || !client} required /></div>
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <button className="button" type="submit" disabled={pending}>
-          {pending ? 'Un momento…' : destination ? 'Iniciar sesión' : 'Enviar código'}
+          {pending ? 'Un momento…' : destination ? 'Iniciar sesión' : client ? 'Enviar código' : 'Obtener código de prueba'} <ArrowRight size={20} />
         </button>
         {destination && (
           <button className="button secondary" type="button" disabled={pending} onClick={() => {
@@ -104,6 +122,8 @@ function Login({ client }: { client: SupabaseClient }) {
           </button>
         )}
       </form>
+      <p className="access-note"><ShieldCheck size={19} />{client ? 'Solo para la cuenta autorizada.' :
+        'Demo local sin envío de correo. Usa datos ficticios. Se guardan sin cifrar en este navegador.'}</p>
     </Gate>
   )
 }
@@ -115,6 +135,7 @@ function SetupVault({ client, ownerId, onReady, onExisting }: {
   onExisting: (verifier: Verifier) => void
 }) {
   const [recoveryKey] = useState(generateRecoveryKey)
+  const [copied, setCopied] = useState(false)
   const [confirmation, setConfirmation] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -161,6 +182,14 @@ function SetupVault({ client, ownerId, onReady, onExisting }: {
       <label htmlFor="generated-key">Clave de recuperación generada</label>
       <textarea className="recovery-key" id="generated-key" value={recoveryKey} readOnly rows={2}
         spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
+      <button type="button" className="text-button copy-key" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(recoveryKey)
+          setCopied(true)
+        } catch {
+          setError('Selecciona la clave y cópiala manualmente.')
+        }
+      }}>{copied ? <Check size={18} /> : <Copy size={18} />}{copied ? 'Clave copiada' : 'Copiar clave'}</button>
       <label htmlFor="confirm-key">Confirma tu clave de recuperación</label>
       <input id="confirm-key" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false}
         value={confirmation} onChange={(event) => setConfirmation(event.target.value)} readOnly={pending} required />
@@ -221,6 +250,7 @@ function Account({ client, ownerId }: { client: SupabaseClient; ownerId: string 
   const [signOutError, setSignOutError] = useState('')
   const signOutAttempts = useRef(0)
   const currentSignOutAttempt = signOutAttempts.current
+  const goals = useMemo(() => key ? createCloudGoalsStore(client, ownerId, key) : null, [client, ownerId, key])
   const store = useMemo(() => (key ? createCloudIdeasStore(client, ownerId, key) : null), [client, ownerId, key])
 
   useEffect(() => {
@@ -252,7 +282,7 @@ function Account({ client, ownerId }: { client: SupabaseClient; ownerId: string 
   }
 
   if (signingOut) return <Gate title="Cerrando sesión"><p role="status">Un momento…</p></Gate>
-  if (store) return <App store={store} requiresConnection onLock={() => setKey(null)} />
+  if (store && goals) return <App store={store} goals={goals} onLock={() => setKey(null)} onSignOut={signOut} />
 
   const title = vault.status === 'setup' ? 'Configurar cifrado'
     : vault.status === 'locked' ? 'Desbloquear datos' : 'Acceso privado'

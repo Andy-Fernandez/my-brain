@@ -1,47 +1,35 @@
-.cloud-gate {
-  max-width: 36rem;
-  min-height: 100dvh;
-  margin-inline: auto;
-  padding-block: max(2rem, env(safe-area-inset-top)) max(2rem, env(safe-area-inset-bottom));
-}
-
-.cloud-gate h1 {
-  font-size: clamp(2.15rem, 6vw, 3rem);
-  margin-block-end: 1.25rem;
-}
-
-.cloud-form {
+main.cloud-gate {
   display: grid;
-  gap: 0.625rem;
-  overflow-wrap: anywhere;
+  align-items: center;
+  min-height: 100dvh;
+  background: linear-gradient(0deg, var(--canvas) 61%, transparent 94%), url('./cafe.jpg') 85% top / auto 45% no-repeat;
+  padding: max(28vh, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
+    max(2rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
 }
-
-.cloud-form label {
-  margin-block-start: 0.375rem;
-  font-weight: 700;
+.access-panel { width: min(100%, 26rem); margin: 0 auto; min-width: 0; }
+.access-panel .brand { font-size: 1.5rem; margin-bottom: 2.25rem; }
+.cloud-gate h1 { font-size: clamp(2rem, 5vw, 2.875rem); margin-bottom: .75rem; }
+.cloud-form { display: grid; gap: .625rem; grid-template-columns: minmax(0, 1fr); }
+.cloud-form label { margin-top: 1rem; font-weight: 700; }
+.cloud-form .button { margin-top: .75rem; }
+.cloud-form .recovery-key { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.cloud-form p:not(.error), .access-note { color: #c7c7c7; }
+.email-field { position: relative; }
+.email-field svg { position: absolute; color: var(--muted); top: 50%; transform: translateY(-50%); left: 1rem; }
+.email-field #account-email { padding-left: 3rem; }
+.access-note { display: flex; gap: .625rem; font-size: .875rem; align-items: flex-start; margin-top: 1.5rem; }
+.access-note svg { margin-top: .125rem; }
+.demo-code { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.demo-code strong { color: var(--accent); font-size: 1.25rem; letter-spacing: .1em; display: block; }
+.demo-code .text-button, .copy-key { color: var(--accent); }
+.cloud-sign-out { margin-top: 1rem; width: 100%; }
+@media (min-width: 48rem) {
+  main.cloud-gate {
+    background: linear-gradient(90deg, var(--canvas) 8%, rgb(8 8 8 / 93%) 35%, transparent 65%),
+      url('./cafe.jpg') 66% center / cover no-repeat;
+    padding-block: 3rem;
+    padding-left: max(7vw, (100vw - 75rem) / 2);
+  }
+  .access-panel { margin: 0; width: min(40vw, 26rem); }
+  .access-panel .brand { margin-bottom: 4rem; }
 }
-
-.cloud-form input,
-.cloud-form textarea {
-  width: 100%;
-  min-height: 3rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  padding: 0.75rem;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-}
-
-.cloud-form .recovery-key {
-  resize: vertical;
-  font-family: ui-monospace, monospace;
-  overflow-wrap: anywhere;
-}
-
-.cloud-form .button {
-  margin-block-start: 0.375rem;
-  justify-self: start;
-}
-
-.cloud-sign-out { margin-block-start: 1.5rem; }

@@ -1,325 +1,249 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent, MouseEvent } from 'react'
-import { IdeaChangedError, IdeaNotFoundError } from './data'
-import type { Idea, IdeasStore } from './data'
+import { useEffect, useRef, useState } from 'react'
+import {
+  Calendar, ChevronRight, Flag, Heart, Lightbulb, List, LockKeyhole,
+  LogOut, RefreshCw, SlidersHorizontal, X,
+} from 'lucide-react'
+import { Brand } from './Brand'
+import { AddWish, CreateActions, Customize, Modal, StartWish, Wishes } from './Controls'
+import { IdeaEditor, Ideas } from './Ideas'
+import type { IdeasStore } from './data'
+import { ActivityDetail, ActivityEditor } from './goals/Activity'
+import { ActiveGoals, GoalRow, Home, MenuButton } from './goals/Overview'
+import { Achievements } from './goals/Stories'
+import { calendarDay, defaults, newActivity, putActivity, type Activity, type GoalsStore, type Wish } from './goals/model'
+import { useBoard } from './goals/useBoard'
 
-type Page = 'day' | 'ideas'
+const pages = {
+  day: { title: 'Mi día', icon: Calendar },
+  goals: { title: 'Objetivos', icon: Flag },
+  lists: { title: 'Listas', icon: List },
+}
+type Page = keyof typeof pages
+const modalTitles = {
+  menu: 'Mi cuenta', personalize: 'Personalizar Mi día', create: 'Crear', choose: 'Elegir principal',
+  lists: 'Añadir a una lista', wish: 'Añadir deseo', start: 'Poner en marcha',
+}
 
-const fullDate = new Intl.DateTimeFormat('es-BO', { dateStyle: 'long' })
-const revisionDate = new Intl.DateTimeFormat('es-BO', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-})
-
-function IdeaEditor({ idea, saveIdea, offline, onSave, onClose }: {
-  idea?: Idea
-  saveIdea: IdeasStore['saveIdea']
-  offline: boolean
-  onSave: (idea: Idea, removedId?: string) => void
-  onClose: () => void
+export default function App({ store, goals, onLock, onSignOut }: {
+  store: IdeasStore; goals: GoalsStore; onLock?: () => void; onSignOut: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const textField = useRef<HTMLTextAreaElement>(null)
-  const [text, setText] = useState(idea?.text ?? '')
-  const [example, setExample] = useState(idea?.example ?? '')
-  const [saving, setSaving] = useState(false)
-  const [newId] = useState(() => crypto.randomUUID())
-  const [saveAsNew, setSaveAsNew] = useState<'removed' | 'changed' | null>(null)
-  const [error, setError] = useState('')
+  const [online, setOnline] = useState(navigator.onLine)
+  const [today, setToday] = useState(() => new Date())
+  const offline = !!onLock && !online
+  const { board, status, reload, commit, save, busy, feedback, setFeedback } = useBoard(goals, offline)
+  const [page, setPage] = useState<Page>('day')
+  const [modal, setModal] = useState<keyof typeof modalTitles | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [draft, setDraft] = useState<Activity | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [gallery, setGallery] = useState(false)
+  const [coverId, setCoverId] = useState<string | null>(null)
+  const [showClosed, setShowClosed] = useState(false)
+  const [idea, setIdea] = useState(false)
+  const [wishes, setWishes] = useState(false)
+  const [wish, setWish] = useState<Wish | null>(null)
+  const position = useRef(0)
+  const main = useRef<HTMLElement>(null)
+  const item = board.items.find(i => i.id === selected)
+  const goalsOpen = board.items.filter(i => i.kind === 'goal' && !i.completedAt)
+  const medals = board.items.filter(i => i.kind === 'goal' && i.completedAt)
+    .sort((a, b) => b.completedAt!.localeCompare(a.completedAt!))
 
   useEffect(() => {
-    const element = dialog.current
-    if (!element) return
-    element.showModal()
-    textField.current?.focus()
-    return () => element.close()
+    // A draft cannot safely be saved on top of an undo from a previous view.
+    setFeedback(current => current?.undo ? null : current)
+  }, [page, selected, draft, editing, gallery, wishes, modal, setFeedback])
+
+  useEffect(() => {
+    function update() {
+      const date = new Date()
+      setOnline(navigator.onLine)
+      setToday(previous => calendarDay(date) === calendarDay(previous) ? previous : date)
+    }
+    const timer = setInterval(update, 60000)
+    window.addEventListener('focus', update)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', update)
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
   }, [])
 
-  function cancel() {
-    if (saving) return
-    const hasChanges = text !== (idea?.text ?? '') || example !== (idea?.example ?? '')
-    if (!hasChanges || window.confirm('¿Descartar los cambios de esta idea?')) onClose()
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (saving || offline) return
-
-    if (!text.trim()) {
-      setError('Escribe una idea para poder guardarla.')
-      textField.current?.focus()
-      return
-    }
-
-    setSaving(true)
-    setError('')
-    try {
-      const savedIdea = await saveIdea({
-        id: saveAsNew ? undefined : idea?.id,
-        revision: saveAsNew ? undefined : idea?.revision,
-        newId,
-        text,
-        example,
-      })
-      onSave(savedIdea, saveAsNew === 'removed' ? idea?.id : undefined)
-    } catch (cause) {
-      if (cause instanceof IdeaNotFoundError) {
-        setSaveAsNew('removed')
-        setError('Esta idea se eliminó. Puedes guardar el texto como una idea nueva.')
-      } else if (cause instanceof IdeaChangedError && idea && !saveAsNew) {
-        setSaveAsNew('changed')
-        setError('La idea cambió en otro dispositivo. Puedes guardar tu texto como una idea nueva.')
-      } else {
-        setError('No se pudo guardar. Tu texto sigue aquí. Intenta guardarlo de nuevo.')
+  function move(scroll = 0) {
+    requestAnimationFrame(() => {
+      window.scrollTo(0, scroll)
+      if (main.current?.inert) return
+      if (!main.current?.contains(document.activeElement) || document.activeElement?.tagName === 'BUTTON') {
+        main.current?.focus({ preventScroll: true })
       }
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
-  return (
-    <dialog
-      className="editor"
-      ref={dialog}
-      aria-labelledby="editor-title"
-      onCancel={(event) => {
-        event.preventDefault()
-        cancel()
-      }}
-    >
-      <form onSubmit={submit}>
-        <h2 id="editor-title">{idea && !saveAsNew ? 'Editar idea' : 'Añadir idea'}</h2>
-        <label htmlFor="idea-text">Idea</label>
-        <textarea id="idea-text" ref={textField} value={text}
-          onChange={(event) => setText(event.target.value)} rows={4}
-          readOnly={saving} required />
-        <label htmlFor="idea-example">Ejemplo <span>(opcional)</span></label>
-        <textarea id="idea-example" value={example}
-          onChange={(event) => setExample(event.target.value)} rows={3}
-          readOnly={saving} />
-        {offline && <p className="notice" role="status">Recupera la conexión para guardar. Tu texto sigue aquí.</p>}
-        {error && <p className="error" role="alert">{error}</p>}
-        <div className="editor-actions">
-          <button className="button secondary" type="button" onClick={cancel} disabled={saving}>
-            Cancelar
-          </button>
-          <button className="button" type="submit" disabled={saving || offline}>
-            {saving ? 'Guardando…' : saveAsNew ? 'Guardar como nueva' : 'Guardar idea'}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  )
-}
-
-function IdeaCard({ idea, onEdit, onDelete, deleting, busy, offline }: {
-  idea: Idea
-  onEdit: (event: MouseEvent<HTMLButtonElement>) => void
-  onDelete: () => void
-  deleting: boolean
-  busy: boolean
-  offline: boolean
-}) {
-  return (
-    <article className="entry">
-      <p className="entry-text">{idea.text}</p>
-      {idea.example && <p className="entry-example">{idea.example}</p>}
-      <div className="entry-actions">
-        <button type="button" className="secondary" onClick={onEdit} disabled={busy}>
-          Editar<span className="visually-hidden"> esta idea</span>
-        </button>
-        <button type="button" className="secondary" onClick={onDelete} disabled={busy || offline}>
-          {deleting ? 'Eliminando…' : 'Eliminar'}<span className="visually-hidden"> esta idea</span>
-        </button>
-      </div>
-      {idea.versions.length > 0 && (
-        <details>
-          <summary>Historial ({idea.versions.length})</summary>
-          <ol className="revisions">
-            {idea.versions.map((version, index) => (
-              <li key={`${version.replacedAt}-${index}`}>
-                <time dateTime={version.replacedAt}>{revisionDate.format(new Date(version.replacedAt))}</time>
-                <p>{version.text}</p>
-                {version.example && <p className="entry-example">{version.example}</p>}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-    </article>
-  )
-}
-
-export default function App({ store, requiresConnection = false, onLock }: {
-  store: IdeasStore
-  requiresConnection?: boolean
-  onLock?: () => void
-}) {
-  const [page, setPage] = useState<Page>('day')
-  const [ideas, setIdeas] = useState<Idea[]>([])
-  const [loadState, setLoadState] = useState<'loading' | 'error' | 'ready'>('loading')
-  const [online, setOnline] = useState(navigator.onLine)
-  const [editor, setEditor] = useState<{ idea?: Idea } | null>(null)
-  const [deleting, setDeleting] = useState<string | null>(null)
-  const [notice, setNotice] = useState('')
-  const [error, setError] = useState('')
-  const heading = useRef<HTMLHeadingElement>(null)
-  const editorTrigger = useRef<HTMLButtonElement | null>(null)
-  const listRequest = useRef(0)
-  const offline = requiresConnection && !online
-  const busy = loadState === 'loading' || deleting !== null
-
-  const loadIdeas = useCallback(async () => {
-    const request = ++listRequest.current
-    setLoadState('loading')
-    try {
-      const items = await store.listIdeas()
-      if (request !== listRequest.current) return
-      setIdeas(items)
-      setLoadState('ready')
-    } catch {
-      if (request === listRequest.current) setLoadState('error')
-    }
-  }, [store])
-
-  useEffect(() => {
-    void loadIdeas()
-    function updateConnection() {
-      setOnline(navigator.onLine)
-    }
-    window.addEventListener('online', updateConnection)
-    window.addEventListener('offline', updateConnection)
-    return () => {
-      listRequest.current += 1
-      window.removeEventListener('online', updateConnection)
-      window.removeEventListener('offline', updateConnection)
-    }
-  }, [loadIdeas])
+  function reset() {
+    setSelected(null)
+    setDraft(null)
+    setEditing(false)
+    setWish(null)
+    setModal(null)
+  }
 
   function navigate(next: Page) {
-    if (next === page) return
+    if (busy) return
+    reset()
     setPage(next)
-    if (next === 'ideas' && requiresConnection && online && !busy) void loadIdeas()
-    requestAnimationFrame(() => heading.current?.focus())
+    setGallery(false)
+    setCoverId(null)
+    setWishes(false)
+    if (onLock && !offline && next !== page) void reload()
+    move()
   }
 
-  function openEditor(event: MouseEvent<HTMLButtonElement>, idea?: Idea) {
-    editorTrigger.current = event.currentTarget
-    setNotice('')
-    setError('')
-    setEditor({ idea })
+  function back() {
+    reset()
+    move(position.current)
   }
 
-  function closeEditor() {
-    setEditor(null)
-    requestAnimationFrame(() => {
-      const trigger = editorTrigger.current
-      if (trigger?.isConnected) trigger.focus()
-      else heading.current?.focus()
-    })
+  function open(activity: Activity) {
+    if (!selected) position.current = window.scrollY
+    setSelected(activity.id)
+    setModal(null)
+    setEditing(false)
+    move()
   }
 
-  function afterSave(idea: Idea, removedId?: string) {
-    setIdeas((current) => {
-      if (current.some((item) => item.id === idea.id)) {
-        return current.map((item) => item.id === idea.id ? idea : item)
-      }
-      return [idea, ...current.filter((item) => item.id !== removedId)]
-    })
-    setNotice(requiresConnection ? 'Guardado en tu cuenta.' : 'Guardado en este dispositivo.')
-    closeEditor()
+  function create(kind: Activity['kind']) {
+    const next = newActivity(kind, wish?.title)
+    if (kind === 'task' && page === 'day') next.date = calendarDay(today)
+    position.current = window.scrollY
+    setDraft(next)
+    setSelected(null)
+    setModal(null)
+    move()
   }
 
-  async function removeIdea(idea: Idea) {
-    if (busy || offline || !window.confirm('¿Eliminar esta idea y todo su historial?')) return
-    setDeleting(idea.id)
-    setNotice('')
-    setError('')
-    try {
-      await store.deleteIdea(idea.id, idea.revision)
-      setIdeas((current) => current.filter((item) => item.id !== idea.id))
-      setNotice('Idea eliminada.')
-      requestAnimationFrame(() => heading.current?.focus())
-    } catch (cause) {
-      setError(cause instanceof IdeaChangedError
-        ? 'La idea cambió en otro dispositivo. Actualiza la lista y revisa los cambios antes de eliminarla.'
-        : 'No se pudo eliminar la idea. Vuelve a intentarlo.')
-    } finally {
-      setDeleting(null)
-    }
+  function refresh() {
+    if ((editing || draft || modal === 'wish' || modal === 'personalize') &&
+      !window.confirm('¿Descartar los cambios sin guardar y actualizar?')) return
+    reset()
+    void reload()
   }
 
-  const shownIdeas = page === 'day' ? ideas.slice(0, 3) : ideas
+  const shared = { board, busy, save, open, today }
+  const menu = () => setModal('menu')
+  const activeTab = !gallery && !draft && page === 'goals'
+  const split = !!item && activeTab
+  const showNavigation = !draft && !editing && (!item || split)
+  const options = <>
+    <button className="option" onClick={() => setModal('personalize')}><SlidersHorizontal />Personalizar</button>
+    <button className="option" disabled={busy || offline} onClick={refresh}><RefreshCw />Actualizar</button>
+    {onLock && <button className="option" disabled={busy} onClick={onLock}><LockKeyhole />Bloquear</button>}
+    <button className="option" disabled={busy} onClick={onSignOut}><LogOut />Cerrar sesión</button>
+  </>
+
+  const message = feedback && <div className={'notice-bar' + (feedback.error ? ' failed' : '')} role={feedback.error ? 'alert' : 'status'}>
+    <span>{feedback.message}</span>
+    {feedback.undo && <button className="text-button" onClick={() =>
+      void commit({ ...feedback.undo!, revision: board.revision }, 'Cambio deshecho.')}>Deshacer</button>}
+    {feedback.conflict && <button className="text-button" onClick={refresh}>Actualizar</button>}
+    <button className="icon-button" aria-label="Cerrar aviso" onClick={() => setFeedback(null)}><X size={18} /></button>
+  </div>
 
   return (
-    <div className="shell">
-      <nav className="navigation" aria-label="Principal">
-        <button type="button" aria-current={page === 'day' ? 'page' : undefined}
-          onClick={() => navigate('day')}>Mi día</button>
-        <button type="button" aria-current={page === 'ideas' ? 'page' : undefined}
-          onClick={() => navigate('ideas')}>Listas</button>
-      </nav>
-
-      <main>
-        <header className="page-header">
-          <div className="page-title-row">
-            <h1 ref={heading} tabIndex={-1}>{page === 'day' ? 'Mi día' : 'Ideas'}</h1>
-            {onLock && <button type="button" className="button secondary" disabled={deleting !== null} onClick={onLock}>Bloquear</button>}
-          </div>
-          {page === 'day' && <p>{fullDate.format(new Date())}</p>}
-          {!requiresConnection && <p>Prueba local con datos ficticios</p>}
-          <p className="connection" role="status">{online ? '' : 'Sin conexión'}</p>
-        </header>
-
-        {page === 'day' ? (
-          <section className="capture" aria-labelledby="capture-title">
-            <h2 id="capture-title">Ideas</h2>
-            <button className="button dark" type="button" disabled={loadState !== 'ready' || busy}
-              onClick={(event) => openEditor(event)}>Añadir idea</button>
-          </section>
-        ) : (
-          <div className="page-actions">
-            <button className="button" type="button" disabled={loadState !== 'ready' || busy}
-              onClick={(event) => openEditor(event)}>Añadir idea</button>
-            {requiresConnection && <button className="button secondary" type="button" disabled={busy || offline}
-              onClick={() => void loadIdeas()}>Actualizar ideas</button>}
-          </div>
-        )}
-
-        <p className="notice" role="status">{notice}</p>
-        {error && <p className="error" role="alert">{error}</p>}
-        {loadState === 'loading' && <p role="status">Cargando ideas…</p>}
-        {loadState === 'error' && (
-          <div className="load-error">
-            <p className="error" role="alert">No se pudieron abrir tus ideas.</p>
-            <button type="button" className="button secondary" disabled={offline} onClick={() => void loadIdeas()}>
-              Reintentar
-            </button>
-          </div>
-        )}
-        {loadState === 'ready' && page === 'ideas' && ideas.length === 0 && (
-          <p className="empty">Aún no hay ideas.</p>
-        )}
-
-        {shownIdeas.length > 0 && (
-          <section className="entries" aria-label={page === 'day' ? 'Últimas ideas' : 'Entradas'}>
-            {page === 'day' && <h2>Últimas ideas</h2>}
-            {shownIdeas.map((idea) => (
-              <IdeaCard key={idea.id} idea={idea} onEdit={(event) => openEditor(event, idea)}
-                deleting={deleting === idea.id} busy={busy} offline={offline}
-                onDelete={() => void removeIdea(idea)} />
-            ))}
-            {page === 'day' && ideas.length > shownIdeas.length && (
-              <button type="button" className="button secondary" onClick={() => navigate('ideas')}>
-                Ver todas las ideas
-              </button>
-            )}
-          </section>
-        )}
+    <div className={'shell' + (showNavigation ? '' : ' focused') + (split ? ' split' : '')}>
+      {showNavigation && <nav className="navigation" aria-label="Principal">
+        <Brand />
+        {(Object.keys(pages) as Page[]).map(key => {
+          const { title, icon: Icon } = pages[key]
+          return <button key={key} type="button" aria-current={page === key ? 'page' : undefined}
+            disabled={busy} onClick={() => navigate(key)}><Icon />{title}</button>
+        })}
+        <div className="nav-tools">{options}{!onLock && <small>Demo local</small>}</div>
+      </nav>}
+      <main ref={main} id="content" tabIndex={-1} className={page === 'day' && !draft && !item ? 'day' : ''}>
+        {offline && <p className="offline" role="status">Sin conexión. Recupera internet para guardar.</p>}
+        {status !== 'ready' ? <div className="loading">
+          {status === 'loading' ? <p role="status">Abriendo Mi día…</p> : <>
+            <p className="error" role="alert">No se pudieron abrir tus objetivos.</p>
+            <button className="button" disabled={offline} onClick={refresh}>Reintentar</button>
+            <button className="text-button" onClick={menu}>Mi cuenta</button>
+          </>}
+        </div> : draft ?
+          <ActivityEditor key={draft.id} item={draft} board={board} busy={busy} onBack={back}
+            backLabel={pages[page].title} onSaved={back}
+            save={(value, options) => commit(putActivity(board, value, options?.primary, wish?.id),
+              options?.message ?? 'Actividad creada.')} /> :
+          <div className={split ? 'columns' : undefined}>
+            {page === 'day' && !item && <Home {...shared} menu={menu} choose={() => setModal('choose')}
+              create={create} addToList={() => setModal('lists')} />}
+            {page === 'goals' && <div className={'goals-index' + (gallery ? ' gallery-index' : '')} inert={editing}>
+              <div className="between"><h1>Objetivos</h1><MenuButton onClick={menu} /></div>
+              <div className="tabs">
+                <button aria-pressed={!gallery} onClick={() => { reset(); setGallery(false) }}>En marcha</button>
+                <button aria-pressed={gallery} onClick={() => { reset(); setGallery(true) }}>Mis logros</button>
+              </div>
+              {gallery
+                ? <Achievements items={medals} save={save} busy={busy} chooseCoverId={coverId} onCoverClosed={() => setCoverId(null)} />
+                : <ActiveGoals {...shared} current={selected ?? undefined} create={() => setModal('create')}
+                  showClosed={showClosed} toggleClosed={() => setShowClosed(!showClosed)} />}
+            </div>}
+            {page === 'lists' && !item && <div className="lists-index">
+              <div className="between"><h1>Listas</h1><MenuButton onClick={menu} /></div>
+              <div className="tabs">
+                <button aria-pressed={!wishes} onClick={() => setWishes(false)}>Ideas</button>
+                <button aria-pressed={wishes} onClick={() => setWishes(true)}>Deseos</button>
+              </div>
+              {wishes ? <Wishes board={board} busy={busy} add={() => setModal('wish')}
+                toggle={entry => void commit({ ...board, wishes: board.wishes?.map(w =>
+                  w === entry ? { ...w, done: !w.done } : w) }, entry.done ? 'Deseo desmarcado.' : 'Deseo marcado.', true)}
+                open={entry => {
+                  const linked = board.items.find(i => i.id === entry.activityId)
+                  if (linked) open(linked)
+                  else { setWish(entry); setModal('start') }
+                }} /> : <Ideas store={store} offline={offline} />}
+            </div>}
+            {item && <ActivityDetail key={item.id} {...shared} item={item} onEditingChange={setEditing}
+              onBack={back} backLabel={pages[page].title} onAchieved={achieved => {
+                reset()
+                setPage('goals')
+                setGallery(true)
+                setCoverId(achieved.id)
+                move()
+              }} />}
+          </div>}
       </main>
-
-      {editor && <IdeaEditor idea={editor.idea} saveIdea={store.saveIdea}
-        offline={offline} onSave={afterSave} onClose={closeEditor} />}
+      {busy && <div className="saving" role="status">Guardando…</div>}
+      {!modal && message}
+      {modal && <Modal title={modal === 'start' && wish ? wish.title : modalTitles[modal]}
+        close={() => { setModal(null); setWish(null) }} busy={busy}>
+        {modal === 'menu' && <>{!onLock && <p className="muted">Demo local · Solo para datos ficticios</p>}{options}</>}
+        {modal === 'create' && <CreateActions create={create} />}
+        {modal === 'personalize' && <Customize preferences={board.preferences ?? defaults} save={async preferences => {
+          if (await commit({ ...board, preferences }, 'Mi día actualizado.')) setModal(null)
+        }} />}
+        {modal === 'choose' && goalsOpen.map(goal => <GoalRow key={goal.id} item={goal} open={async target => {
+          if (await save(target, { primary: true, message: 'Objetivo principal actualizado.' })) setModal(null)
+        }} />)}
+        {modal === 'lists' && <>
+          <button className="option" onClick={() => { setModal(null); setIdea(true) }}><Lightbulb />Ideas<ChevronRight /></button>
+          <button className="option" onClick={() => setModal('wish')}><Heart />Deseos<ChevronRight /></button>
+        </>}
+        {modal === 'wish' && <AddWish save={async entry => {
+          if (await commit({ ...board, wishes: [entry, ...(board.wishes ?? [])] }, 'Deseo guardado.')) setModal(null)
+        }} />}
+        {modal === 'start' && wish && <StartWish wish={wish} goals={goalsOpen} create={create} add={async target => {
+          if (await commit(putActivity(board, target, undefined, wish.id), 'Paso añadido.')) {
+            setModal(null)
+            setWish(null)
+            open(target)
+          }
+        }} />}
+        {feedback?.error && message}
+      </Modal>}
+      {idea && <IdeaEditor saveIdea={store.saveIdea} offline={offline} onClose={() => setIdea(false)}
+        onSave={() => { setIdea(false); setFeedback({ message: 'Idea guardada.' }) }} />}
     </div>
   )
 }
