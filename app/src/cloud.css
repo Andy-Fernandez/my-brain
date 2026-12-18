@@ -2,13 +2,15 @@ main.cloud-gate {
   display: grid;
   align-items: center;
   min-height: 100dvh;
-  background: linear-gradient(0deg, var(--canvas) 61%, transparent 94%), url('./cafe.jpg') 85% top / auto 45% no-repeat;
-  padding: max(28vh, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
-    max(2rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+  background: linear-gradient(transparent 6svh, var(--canvas) 39svh), url('./cafe.jpg') 85% top / auto 45svh no-repeat;
+  --gutter: min(1.5rem, 6.4vw);
+  padding: max(28vh, env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+    max(2rem, env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
 }
 .access-panel { width: min(100%, 26rem); margin: 0 auto; min-width: 0; }
-.access-panel .brand { font-size: 1.5rem; margin-bottom: 2.25rem; }
-.cloud-gate h1 { font-size: clamp(2rem, 5vw, 2.875rem); margin-bottom: .75rem; }
+.access-panel .brand { font-size: min(1.5rem, 11vw); margin-bottom: 2.25rem; }
+.cloud-gate h1 { font-size: min(11vw, clamp(2rem, 5vw, 2.875rem)); margin-bottom: .75rem; }
+.cloud-gate .button { padding-inline: min(1.25rem, 4vw); }
 .cloud-form { display: grid; gap: .625rem; grid-template-columns: minmax(0, 1fr); }
 .cloud-form label { margin-top: 1rem; font-weight: 700; }
 .cloud-form .button { margin-top: .75rem; }
@@ -33,3 +35,6 @@ main.cloud-gate {
   .access-panel { margin: 0; width: min(40vw, 26rem); }
   .access-panel .brand { margin-bottom: 4rem; }
 }
+/* Cover the app, including any open dialog, until we check elapsed background time. */
+html[data-private-hidden] #root,
+html[data-private-hidden] dialog { visibility: hidden; }

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { formatDate, type Activity, type SaveActivity, type Step, type Story } from './model'
 import { photoTypes, readPhoto } from './photos'
+import { useBackLayer } from '../navigation'
 import './stories.css'
 
 type SaveProps = { save: SaveActivity; busy: boolean }
@@ -45,6 +46,7 @@ function StoryOverlay({ title, close, pager, dirty, children }: {
   children: ReactNode
 }) {
   const panel = useRef<HTMLDivElement>(null)
+  useBackLayer(true, close)
   useLayoutEffect(() => {
     const trigger = document.activeElement
     const overflow = document.body.style.overflow
@@ -173,6 +175,7 @@ function AddStories({ step, busy, onAdd, onClose }: {
   }
 
   const pager = preview === null ? undefined : { index: preview, count: chosen.length, go: setPreview }
+  useBackLayer(!!pager, back)
   const title = pager ? 'Vista previa' : 'Añadir fotos'
   const heading = (
     <header className="story-heading">
@@ -252,6 +255,7 @@ export function StepStories({ item, step, save, busy, onBack }: SaveProps & {
 }) {
   const [position, setPosition] = useState(0)
   const [adding, setAdding] = useState(false)
+  useBackLayer(true, () => { if (!busy) onBack() })
   const count = step.stories.length
   const index = Math.min(position, count - 1)
   const number = item.steps.findIndex(current => current.id === step.id) + 1

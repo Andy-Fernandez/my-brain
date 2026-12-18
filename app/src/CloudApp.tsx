@@ -3,10 +3,13 @@ import type { FormEvent, ReactNode } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import App from './App'
 import { Brand } from './Brand'
-import { ArrowRight, Check, Copy, Mail, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Check, Copy, Fingerprint, Mail, ShieldCheck } from 'lucide-react'
 import { createCloudGoalsStore } from './goals/storage'
 import { createCloudIdeasStore } from './cloudData'
 import { generateRecoveryKey, importRecoveryKey, openJson, sealJson } from './encryption'
+import { DevicePrompt, EnableDevice } from './DeviceAccess'
+import { canUseDeviceUnlock, forgetDeviceUnlock, readDeviceUnlock, type DeviceUnlock } from './deviceUnlock'
+import { useAutoLock } from './useAutoLock'
 import './cloud.css'
 
 const vaultMarker = 'mi-dia-vault-v1'
@@ -131,7 +134,7 @@ export function Login({ client, onDemo }: { client: SupabaseClient; onDemo?: nev
 function SetupVault({ client, ownerId, onReady, onExisting }: {
   client: SupabaseClient
   ownerId: string
-  onReady: (key: CryptoKey, verifier: Verifier) => void
+  onReady: (key: CryptoKey, verifier: Verifier, recovery: string) => void
   onExisting: (verifier: Verifier) => void
 }) {
   const [recoveryKey] = useState(generateRecoveryKey)
@@ -155,7 +158,7 @@ function SetupVault({ client, ownerId, onReady, onExisting }: {
       const verifier = await sealJson(key, ['vault', ownerId], vaultMarker)
       const { error } = await client.from('encrypted_vaults').insert({ owner_id: ownerId, verifier })
       if (!error) {
-        onReady(key, verifier)
+        onReady(key, verifier, recoveryKey)
         return
       }
 
@@ -168,7 +171,7 @@ function SetupVault({ client, ownerId, onReady, onExisting }: {
         onExisting(storedVerifier)
         return
       }
-      onReady(key, storedVerifier)
+      onReady(key, storedVerifier, recoveryKey)
     } catch {
       setError('No se pudo activar el cifrado. Comprueba tu conexión y vuelve a intentarlo.')
     } finally {
@@ -201,12 +204,16 @@ function SetupVault({ client, ownerId, onReady, onExisting }: {
   )
 }
 
-function UnlockVault({ ownerId, verifier, onUnlock, message }: {
+function UnlockVault({ ownerId, verifier, onUnlock, message, device, automatic, supported }: {
   ownerId: string
   verifier: Verifier
-  onUnlock: (key: CryptoKey) => void
+  device: DeviceUnlock | null
+  automatic: boolean
+  supported: boolean
+  onUnlock: (key: CryptoKey, recovery?: string) => void
   message?: string
 }) {
+  const [manual, setManual] = useState(false)
   const [value, setValue] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -220,7 +227,7 @@ function UnlockVault({ ownerId, verifier, onUnlock, message }: {
       const key = await importRecoveryKey(value.trim())
       await verifyKey(key, ownerId, verifier)
       setValue('')
-      onUnlock(key)
+      onUnlock(key, value.trim())
     } catch {
       setError('La clave no abrió tus datos. Comprueba que pegaste la clave completa.')
     } finally {
@@ -228,9 +235,14 @@ function UnlockVault({ ownerId, verifier, onUnlock, message }: {
     }
   }
 
+  if (supported && device && !manual) return <DevicePrompt ownerId={ownerId} device={device} automatic={automatic}
+    verify={key => verifyKey(key, ownerId, verifier)} onUnlock={onUnlock} onRecover={() => setManual(true)} />
+
   return (
     <form className="cloud-form" onSubmit={submit} autoComplete="off">
       {message && <p role="status">{message}</p>}
+      {!supported && <p>El desbloqueo con el dispositivo no está disponible en este navegador.</p>}
+      {supported && !device && <p>Usa tu clave una vez para configurar Face ID, huella o PIN en este dispositivo.</p>}
       <label htmlFor="recovery-key">Clave de recuperación</label>
       <input id="recovery-key" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false}
         value={value} onChange={(event) => setValue(event.target.value)} readOnly={pending} required />
@@ -238,26 +250,37 @@ function UnlockVault({ ownerId, verifier, onUnlock, message }: {
       <button className="button" type="submit" disabled={pending}>
         {pending ? 'Desbloqueando…' : 'Desbloquear'}
       </button>
+      {supported && device && <button className="text-button" type="button" disabled={pending} onClick={() => {
+        setValue('')
+        setError('')
+        setManual(false)
+      }}>Volver al desbloqueo del dispositivo</button>}
     </form>
   )
 }
 
 function Account({ client, ownerId }: { client: SupabaseClient; ownerId: string }) {
   const [vault, setVault] = useState<VaultState>({ status: 'loading' })
-  const [key, setKey] = useState<CryptoKey | null>(null)
+  const [access, setAccess] = useState<{ key: CryptoKey; recovery?: string } | null>(null)
+  const [device, setDevice] = useState(() => readDeviceUnlock(ownerId))
+  const [supported, setSupported] = useState(false)
+  const [automatic, setAutomatic] = useState(true)
+  const [generation, setGeneration] = useState(0)
+  const accessVersion = useRef(0)
+  const away = useAutoLock(() => lock(true))
+  const key = access?.key
   const [attempt, setAttempt] = useState(0)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState('')
-  const signOutAttempts = useRef(0)
-  const currentSignOutAttempt = signOutAttempts.current
   const goals = useMemo(() => key ? createCloudGoalsStore(client, ownerId, key) : null, [client, ownerId, key])
   const store = useMemo(() => (key ? createCloudIdeasStore(client, ownerId, key) : null), [client, ownerId, key])
 
   useEffect(() => {
     const controller = new AbortController()
     setVault({ status: 'loading' })
-    void readVerifier(client, ownerId, controller.signal).then((verifier) => {
+    void Promise.all([readVerifier(client, ownerId, controller.signal), canUseDeviceUnlock()]).then(([verifier, available]) => {
       if (controller.signal.aborted) return
+      setSupported(available)
       setVault(verifier ? { status: 'locked', verifier } : { status: 'setup' })
     }).catch(() => {
       if (!controller.signal.aborted) setVault({ status: 'error' })
@@ -265,10 +288,38 @@ function Account({ client, ownerId }: { client: SupabaseClient; ownerId: string 
     return () => controller.abort()
   }, [client, ownerId, attempt])
 
+  function lock(auto = false) {
+    // Invalidate any previously started verification, including a late passkey response.
+    accessVersion.current++
+    setGeneration(accessVersion.current)
+    setAccess(null)
+    setAutomatic(auto)
+    setDevice(readDeviceUnlock(ownerId))
+    if (auto && vault.status === 'setup') {
+      // The vault insert may have completed while the browser was suspended.
+      setVault({ status: 'loading' })
+      setAttempt(previous => previous + 1)
+    }
+  }
+
+  function unlock(newKey: CryptoKey, recovery?: string) {
+    if (generation !== accessVersion.current) return
+    setAccess({ key: newKey, recovery: supported && !device ? recovery : undefined })
+  }
+
+  function forget() {
+    if (!window.confirm('¿Desactivar el desbloqueo en este dispositivo? Necesitarás tu clave de recuperación para volver a entrar.')) return
+    try {
+      forgetDeviceUnlock(ownerId)
+      setDevice(null)
+    } catch {
+      window.alert('No se pudo desactivar el desbloqueo. Revisa los permisos de almacenamiento del navegador.')
+    }
+  }
+
   async function signOut() {
     if (signingOut) return
-    signOutAttempts.current += 1
-    setKey(null)
+    lock()
     setSigningOut(true)
     setSignOutError('')
     try {
@@ -282,7 +333,17 @@ function Account({ client, ownerId }: { client: SupabaseClient; ownerId: string 
   }
 
   if (signingOut) return <Gate title="Cerrando sesión"><p role="status">Un momento…</p></Gate>
-  if (store && goals) return <App store={store} goals={goals} onLock={() => setKey(null)} onSignOut={signOut} />
+  if (access?.recovery) return <Gate title="Desbloqueo rápido">
+    <EnableDevice ownerId={ownerId} recovery={access.recovery} onDone={record => {
+      if (generation !== accessVersion.current) return
+      if (record) setDevice(record)
+      setAccess({ key: access.key })
+    }} />
+  </Gate>
+  if (store && goals) return <App store={store} goals={goals} onLock={() => lock()} onSignOut={signOut}
+    deviceOptions={device && <button type="button" className="option" onClick={forget}>
+      <Fingerprint aria-hidden="true" />Desactivar desbloqueo rápido
+    </button>} />
 
   const title = vault.status === 'setup' ? 'Configurar cifrado'
     : vault.status === 'locked' ? 'Desbloquear datos' : 'Acceso privado'
@@ -299,16 +360,15 @@ function Account({ client, ownerId }: { client: SupabaseClient; ownerId: string 
         </div>
       )}
       {vault.status === 'setup' && (
-        <SetupVault client={client} ownerId={ownerId} onReady={(newKey, verifier) => {
+        <SetupVault key={generation} client={client} ownerId={ownerId} onReady={(newKey, verifier, recovery) => {
           setVault({ status: 'locked', verifier })
-          if (currentSignOutAttempt === signOutAttempts.current) setKey(newKey)
+          unlock(newKey, recovery)
         }} onExisting={(verifier) => setVault({ status: 'locked', verifier,
           message: 'Ya activaste el cifrado en otro dispositivo. Usa la clave que guardaste allí.' })} />
       )}
       {vault.status === 'locked' && (
-        <UnlockVault ownerId={ownerId} verifier={vault.verifier} message={vault.message} onUnlock={(newKey) => {
-          if (currentSignOutAttempt === signOutAttempts.current) setKey(newKey)
-        }} />
+        <UnlockVault key={generation} ownerId={ownerId} verifier={vault.verifier} message={vault.message}
+          device={device} supported={supported} automatic={automatic && !away} onUnlock={unlock} />
       )}
       {signOutError && <p className="error" role="alert">{signOutError}</p>}
       <button className="button secondary cloud-sign-out" type="button" onClick={() => void signOut()}>

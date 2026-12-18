@@ -4,6 +4,7 @@ import { ArrowLeft, CalendarDays, Check, Flag, ImagePlus, Plus, Trash2, X } from
 import { newStep } from './model'
 import type { Activity, Board, SaveActivity, Stage, Step } from './model'
 import { photoTypes, readPhoto } from './photos'
+import { useBackLayer } from '../navigation'
 
 type EditorProps = {
   item: Activity
@@ -30,8 +31,9 @@ function Form({ title, action, busy, dirty, onBack, onSave, children, backLabel 
   }, [dirty])
 
   function cancel() {
-    if (!dirty || window.confirm('¿Descartar los cambios sin guardar?')) onBack()
+    if (!busy && (!dirty || window.confirm('¿Descartar los cambios sin guardar?'))) onBack()
   }
+  useBackLayer(true, cancel)
 
   return (
     <form className="activity activity-form" onSubmit={event => {

@@ -26,3 +26,16 @@ npm run preview
 ```
 
 Al entrar por primera vez, guarda la clave de recuperación y confírmala en la app. Usa esa misma clave para abrir tus ideas desde el otro dispositivo. Prueba con datos ficticios hasta verificar el respaldo y su restauración. [Decisión de arquitectura](../docs/arquitectura.md)
+
+## Desbloqueo rápido
+
+En la cuenta privada, introduce la clave de recuperación y pulsa **Activar en este dispositivo**. Acepta crear una clave de acceso y confírmala si el sistema lo pide. El dispositivo elige entre Face ID, huella o código según su configuración. El navegador y el proveedor de claves deben admitir [WebAuthn con PRF](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/WebAuthn_extensions#prf). Para probarlo usa HTTPS o `localhost`.
+
+- Si vuelves antes de dos minutos y la app sigue en memoria, retomas la pantalla en la que estabas.
+- Al cumplir dos minutos en segundo plano, la app bloquea los datos y cierra los formularios. Guarda los cambios antes de salir. Si recargas o el sistema cierra la app por completo, tendrás que desbloquearla al abrirla.
+- Si el aviso del sistema no aparece, toca **Desbloquear con el dispositivo**. También puedes elegir **Usar clave de recuperación**. Conserva esa clave por si cambias de dispositivo, borras los datos del sitio o el proveedor deja de estar disponible.
+- **Mi cuenta → Desactivar desbloqueo rápido** elimina la copia cifrada del navegador. Puedes gestionar la clave de acceso por separado en el gestor de contraseñas del sistema.
+
+## Volver y salir
+
+Las flechas y el botón Atrás recorren las vistas anteriores. Tocar **Mi día** vuelve directamente al inicio. Desde ahí, Atrás pide confirmación. También puedes elegir **Mi cuenta → Salir de la app**. Al confirmar, los datos quedan bloqueados y la sesión de correo sigue abierta. Si el navegador impide cerrar la ventana, verás la pantalla de desbloqueo. Para dejar la cuenta usa **Cerrar sesión**.

@@ -1,9 +1,9 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import type { Sealed } from '../src/encryption'
 
 test.use({ viewport: { width: 390, height: 844 } })
 
-test('Cuenta privada, alta cifrada, bloqueo y recuperación de Objetivos', async ({ page }) => {
+async function setupAccount(page: Page) {
   const email = 'prueba@example.invalid'
   const id = '10000000-0000-4000-8000-000000000001'
   const code = '123456'
@@ -84,6 +84,12 @@ test('Cuenta privada, alta cifrada, bloqueo y recuperación de Objetivos', async
   expect(key).toMatch(/^midia1\.[\w-]{43}$/)
   await page.locator('#confirm-key').fill(key)
   await click('Activar cifrado')
+  return { click, key, title, signedOut: () => signedOut }
+}
+
+test('Cuenta privada, alta cifrada, bloqueo y recuperación de Objetivos', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, 'PublicKeyCredential', { value: undefined }))
+  const { click, key, title, signedOut } = await setupAccount(page)
 
   await click('Crear objetivo')
   await page.getByLabel('Qué quiero lograr').fill(title)
@@ -113,5 +119,164 @@ test('Cuenta privada, alta cifrada, bloqueo y recuperación de Objetivos', async
   await click('Menú')
   await click('Cerrar sesión')
   await expect(page.getByLabel('Correo electrónico')).toBeVisible()
-  expect(signedOut).toBe(true)
+  expect(signedOut()).toBe(true)
+})
+
+async function virtualDevice(page: Page, hasPrf = true) {
+  const session = await page.context().newCDPSession(page)
+  await session.send('WebAuthn.enable')
+  await session.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true,
+      isUserVerified: true, hasPrf, automaticPresenceSimulation: true,
+    },
+  })
+}
+
+async function setHidden(page: Page, hidden: boolean) {
+  await page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+}
+
+test('El desbloqueo del dispositivo respeta dos minutos fuera y funciona al reiniciar', async ({ page }) => {
+  await virtualDevice(page)
+  const { click, key } = await setupAccount(page)
+  await click('Activar en este dispositivo')
+  const home = page.getByRole('button', { name: 'Crear objetivo', exact: true })
+  await expect(home).toBeVisible()
+  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, history.state]))
+  expect(storage).toContain('my-brain:device:v1:')
+  expect(storage).not.toContain(key)
+
+  // Hold the first system prompt open until the test user approves it.
+  await page.evaluate(() => {
+    const get = navigator.credentials.get.bind(navigator.credentials)
+    navigator.credentials.get = async options => {
+      navigator.credentials.get = get
+      await new Promise<void>(resolve => window.addEventListener('approve-passkey', () => resolve(), { once: true }))
+      return get(options)
+    }
+  })
+  await click('Crear objetivo')
+  const draft = page.getByLabel('Qué quiero lograr')
+  await draft.fill('Escribir al amanecer')
+  const now = Date.now()
+  await page.clock.setFixedTime(now)
+  await setHidden(page, true)
+  await expect(draft).toBeHidden()
+  await page.clock.setFixedTime(now + 119_999)
+  await setHidden(page, false)
+  await expect(draft).toBeVisible()
+  await expect(draft).toHaveValue('Escribir al amanecer')
+
+  // The OS can suspend timers and emit both pagehide and visibilitychange.
+  await setHidden(page, true)
+  await page.clock.setFixedTime(now + 180_000)
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')))
+  await page.clock.setFixedTime(now + 239_999)
+  await setHidden(page, false)
+  await expect(page.getByText('Verificando…')).toBeVisible()
+  await expect(draft).toHaveCount(0)
+  await page.evaluate(() => window.dispatchEvent(new Event('approve-passkey')))
+  await expect(home).toBeVisible()
+
+  await click('Menú')
+  await click('Bloquear')
+  await expect(page.getByRole('button', { name: 'Desbloquear con el dispositivo' })).toBeEnabled()
+  await click('Desbloquear con el dispositivo')
+  await expect(home).toBeVisible()
+  await page.reload()
+  await expect(home).toBeVisible()
+
+  await click('Menú')
+  page.once('dialog', dialog => dialog.accept())
+  await click('Desactivar desbloqueo rápido')
+  await click('Bloquear')
+  await expect(page.locator('#recovery-key')).toHaveValue('')
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('my-brain:device:v1:')
+})
+
+test('Una cuenta existente puede activar la clave de acceso y recuperarse si se cancela', async ({ page }) => {
+  await virtualDevice(page)
+  const { click, key } = await setupAccount(page)
+  await click('Ahora no')
+  await page.reload()
+  await page.locator('#recovery-key').fill(key)
+  await click('Desbloquear')
+  await click('Activar en este dispositivo')
+  await click('Menú')
+  await click('Bloquear')
+  await page.evaluate(() => {
+    navigator.credentials.get = async () => { throw new DOMException('Cancelado', 'NotAllowedError') }
+  })
+  await click('Desbloquear con el dispositivo')
+  await expect(page.getByRole('alert')).toContainText('No se pudo desbloquear')
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  await click('Usar clave de recuperación')
+  await page.locator('#recovery-key').fill(key)
+  await click('Desbloquear')
+  await expect(page.getByRole('navigation')).toBeVisible()
+})
+
+test('Sin PRF el acceso sigue disponible y no se persiste la clave', async ({ page }) => {
+  await virtualDevice(page, false)
+  const { click, key } = await setupAccount(page)
+  await click('Activar en este dispositivo')
+  await expect(page.getByRole('alert')).toContainText('no admite')
+  await click('Ahora no')
+  await expect(page.getByRole('navigation')).toBeVisible()
+  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  expect(storage).not.toContain(key)
+  expect(storage).not.toContain('my-brain:device:v1:')
+  await page.clock.install()
+  await page.clock.fastForward(120_000)
+  await expect(page.getByRole('navigation')).toBeVisible()
+  await setHidden(page, true)
+  await page.clock.fastForward(120_000)
+  await expect(page.locator('nav')).toHaveCount(0)
+  await setHidden(page, false)
+  await expect(page.locator('#recovery-key')).toHaveValue('')
+})
+
+test('Una segunda confirmación activa el desbloqueo. Salir bloquea sin cerrar la cuenta', async ({ page }) => {
+  await virtualDevice(page)
+  const { click, signedOut, key } = await setupAccount(page)
+  // Some providers advertise PRF on create(), but only supply the secret on get().
+  await page.evaluate(() => {
+    const original = PublicKeyCredential.prototype.getClientExtensionResults
+    PublicKeyCredential.prototype.getClientExtensionResults = function () {
+      const result = original.call(this)
+      if (this.response instanceof AuthenticatorAttestationResponse && result.prf) delete result.prf.results
+      return result
+    }
+  })
+  await click('Activar en este dispositivo')
+  await click('Confirmar clave de acceso')
+  await expect(page.getByRole('navigation')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('dialog', { name: '¿Seguro que quieres salir?' })).toBeVisible()
+  await click('Salir')
+  await expect(page.getByRole('button', { name: 'Desbloquear con el dispositivo' })).toBeEnabled()
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  expect(signedOut()).toBe(false)
+  await click('Desbloquear con el dispositivo')
+  await expect(page.getByRole('navigation')).toBeVisible()
+
+  // A valid passkey must not open a modified envelope.
+  await page.evaluate(() => {
+    const name = Object.keys(localStorage).find(k => k.startsWith('my-brain:device:v1:'))!
+    const data = JSON.parse(localStorage.getItem(name)!)
+    const { ciphertext } = data.sealed
+    data.sealed.ciphertext = (ciphertext[0] === 'A' ? 'B' : 'A') + ciphertext.slice(1)
+    localStorage.setItem(name, JSON.stringify(data))
+  })
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('No se pudo desbloquear')
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  await click('Usar clave de recuperación')
+  await page.locator('#recovery-key').fill(key)
+  await click('Desbloquear')
+  await expect(page.getByRole('navigation')).toBeVisible()
 })

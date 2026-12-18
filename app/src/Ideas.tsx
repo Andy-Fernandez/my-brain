@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, MouseEvent } from 'react'
 import { IdeaChangedError, IdeaNotFoundError } from './data'
 import type { Idea, IdeasStore } from './data'
+import { useBackLayer } from './navigation'
 
 const revisionDate = new Intl.DateTimeFormat('es-BO', {
   dateStyle: 'medium',
@@ -37,6 +38,7 @@ export function IdeaEditor({ idea, saveIdea, offline, onSave, onClose }: {
     const hasChanges = text !== (idea?.text ?? '') || example !== (idea?.example ?? '')
     if (!hasChanges || window.confirm('¿Descartar los cambios de esta idea?')) onClose()
   }
+  useBackLayer(true, cancel)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()

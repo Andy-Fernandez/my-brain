@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, Circle, Flag, Plus, X } from 'lucide-react'
 import { newStep, type Activity, type Board, type Preferences, type Wish } from './goals/model'
+import { useBackLayer } from './navigation'
 
 export function Modal({ title, close, busy, children }: {
   title: string; close: () => void; busy: boolean; children: ReactNode
@@ -65,12 +66,13 @@ export function AddWish({ save }: { save: (wish: Wish) => void }) {
   </form>
 }
 
-export function StartWish({ wish, goals, create, add }: {
-  wish: Wish; goals: Activity[]; create: (kind: Activity['kind']) => void; add: (item: Activity) => void
+export function StartWish({ wish, goals, create, add, busy }: {
+  wish: Wish; goals: Activity[]; create: (kind: Activity['kind']) => void; add: (item: Activity) => void; busy: boolean
 }) {
   const [step, setStep] = useState(() => newStep(wish.title))
   const [target, setTarget] = useState('')
   const goal = goals.find(item => item.id === target)
+  useBackLayer(!!goal, () => { if (!busy) setTarget('') })
   if (!goal) return <>
     <CreateActions create={create} />
     <button className="option" disabled={!goals.length} onClick={() => setTarget(goals[0].id)}>

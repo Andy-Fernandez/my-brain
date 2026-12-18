@@ -1,7 +1,8 @@
 import { defineConfig } from '@playwright/test'
 
 const local = 'http://127.0.0.1:5178'
-const cloud = 'http://127.0.0.1:5179'
+// WebAuthn accepts localhost as a relying party, but rejects a numeric IP address.
+const cloud = 'http://localhost:5179'
 const server = (port: number, connected: boolean) => ({
   command: 'npm run dev -- --host 127.0.0.1 --bypass-lock --strictPort --port ' + port,
   url: connected ? cloud : local,

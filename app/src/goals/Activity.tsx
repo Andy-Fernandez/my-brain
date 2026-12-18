@@ -7,6 +7,7 @@ import { formatDate, newStep, progress } from './model'
 import type { Activity, Board, SaveActivity, Stage, Step } from './model'
 import { ActivityEditor, StageEditor, StepEditor } from './ActivityEditor'
 import { StepStories } from './Stories'
+import { useBackLayer } from '../navigation'
 import './activity.css'
 
 export { ActivityEditor }
@@ -74,6 +75,7 @@ function Finish({ item, busy, back, confirm }: {
 }) {
   const goal = item.kind === 'goal'
   const left = item.steps.filter(step => !step.done).length
+  useBackLayer(true, () => { if (!busy) back() })
   return (
     <section className="activity activity-finish">
       <button className="text-button" disabled={busy} onClick={back}><ArrowLeft /> Volver</button>
